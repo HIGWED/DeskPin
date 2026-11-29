@@ -37,10 +37,11 @@ partial class Picker {
                         if(words.Length>0)System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://translate.google.com/?sl=auto&tl="+(L.Ja?"ja":"zh-CN")+"&op=translate&text="+Uri.EscapeDataString(words)){UseShellExecute=true});
                     };
                     pick.SelectedIndexChanged+=async delegate{
-                        var l=langs[pick.SelectedIndex];pick.Enabled=false;box.Text=L.T("正在识别…");
-                        try{string t=await Ocr(image,l);if(!box.IsDisposed)box.Text=t;}
+                        // Copy and translate stay off until a real, non-empty result arrives.
+                        var l=langs[pick.SelectedIndex];pick.Enabled=copy.Enabled=translate.Enabled=false;box.Text=L.T("正在识别…");bool ok=false;
+                        try{string t=await Ocr(image,l);if(!box.IsDisposed){box.Text=t;ok=t.Trim().Length>0;}}
                         catch(Exception ex){if(!box.IsDisposed)box.Text=ex.Message;}
-                        finally{if(!pick.IsDisposed){pick.Enabled=true;copy.Enabled=translate.Enabled=box.TextLength>0;}}
+                        finally{if(!pick.IsDisposed){pick.Enabled=true;copy.Enabled=translate.Enabled=ok;}}
                     };
                     dialog.Controls.Add(box);dialog.Controls.Add(pick);dialog.Controls.Add(translate);dialog.Controls.Add(copy);dialog.ShowDialog(this);
                 }

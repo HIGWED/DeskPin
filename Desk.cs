@@ -139,7 +139,7 @@ class Editor:Form {
     readonly List<Point> stroke=new List<Point>();
     readonly Point origin; readonly Pin existing;
     string mode;Color ink=Color.Crimson;int weight=4;bool drawing;
-    TextBox input;ToolStripButton swatch;
+    TextBox input;ToolStripButton swatch;Rectangle textDoc;Font textFont;
     public Editor(Bitmap b,Point pos,Pin pin=null){
         doc=b;origin=pos;existing=pin;Text=L.T("截图编辑");KeyPreview=true;StartPosition=FormStartPosition.CenterScreen;
         Size=new Size(Math.Min(1040,Screen.FromPoint(pos).WorkingArea.Width),Math.Min(720,Screen.FromPoint(pos).WorkingArea.Height));MinimumSize=new Size(420,250);
@@ -161,7 +161,7 @@ class Editor:Form {
         Add(actions,"复制",Copy);Add(actions,"保存…",delegate{CommitText();Desk.Save(doc);});Add(actions,pin==null?"贴到桌面":"更新贴图",Stick);
         Controls.Add(canvas);Controls.Add(status);Controls.Add(strip);Controls.Add(actions);
         canvas.Paint+=PaintCanvas;canvas.MouseDown+=Begin;canvas.MouseMove+=MovePen;canvas.MouseUp+=End;
-        canvas.Resize+=delegate{CommitText();};
+        canvas.Resize+=delegate{PlaceText();};
         canvas.MouseCaptureChanged+=delegate{if(!canvas.Capture&&drawing){drawing=false;canvas.Invalidate();}};
         SelectTool("箭头");
         FormClosed+=delegate{doc.Dispose();Clear(undo);Clear(redo);};
@@ -174,26 +174,35 @@ class Editor:Form {
     static Color Backdrop(Color c){return c.R*0.299+c.G*0.587+c.B*0.114>170?Color.FromArgb(58,62,70):Color.White;}
     int FontPx(){return 12+weight*2;}
     // Text tool: drag a box on the image, then type inside it.
+    // The text box remembers its place on the image, so resizing the window only moves it.
     void StartText(Rectangle r){
-        var v=View();double k=(double)v.Width/doc.Width;int px=FontPx();
+        int px=FontPx();
         if(r.Width<40)r.Width=Math.Max(r.Width,Math.Min(doc.Width,px*10));
         if(r.Height<px+8)r.Height=Math.Min(doc.Height,px*2);
         r.X=Math.Max(0,Math.Min(r.X,doc.Width-r.Width));r.Y=Math.Max(0,Math.Min(r.Y,doc.Height-r.Height));
-        var font=new Font("Microsoft YaHei UI",(float)Math.Max(6,px*k),GraphicsUnit.Pixel);
-        input=new TextBox{Multiline=true,AcceptsReturn=true,WordWrap=true,ScrollBars=ScrollBars.None,BorderStyle=BorderStyle.None,Font=font,ForeColor=ink,BackColor=Backdrop(ink),
-            Bounds=new Rectangle(v.X+(int)(r.X*k),v.Y+(int)(r.Y*k),Math.Max(8,(int)(r.Width*k)),Math.Max(font.Height,(int)(r.Height*k)))};
-        int min=input.Height;
-        input.TextChanged+=delegate{var box=input;if(box==null)return;
-            int need=TextRenderer.MeasureText(box.Text+"W",box.Font,new Size(box.Width,int.MaxValue),TextFormatFlags.WordBreak|TextFormatFlags.TextBoxControl).Height;
-            box.Height=Math.Min(Math.Max(min,need),Math.Max(min,View().Bottom-box.Top));canvas.Invalidate();};
-        canvas.Controls.Add(input);input.Focus();canvas.Invalidate();
+        textDoc=r;
+        input=new TextBox{Multiline=true,AcceptsReturn=true,WordWrap=true,ScrollBars=ScrollBars.None,BorderStyle=BorderStyle.None,ForeColor=ink,BackColor=Backdrop(ink)};
+        input.TextChanged+=delegate{FitText();};
+        canvas.Controls.Add(input);PlaceText();input.Focus();
     }
-    void DropText(){if(input==null)return;var box=input;input=null;var f=box.Font;box.Dispose();f.Dispose();canvas.Focus();canvas.Invalidate();}
+    void PlaceText(){
+        if(input==null)return;var v=View();double k=(double)v.Width/doc.Width;
+        var old=textFont;var font=new Font("Microsoft YaHei UI",(float)Math.Max(6,FontPx()*k),GraphicsUnit.Pixel);input.Font=textFont=font;
+        if(old!=null)old.Dispose();
+        input.Bounds=new Rectangle(v.X+(int)(textDoc.X*k),v.Y+(int)(textDoc.Y*k),Math.Max(8,(int)(textDoc.Width*k)),Math.Max(font.Height,(int)(textDoc.Height*k)));
+        FitText();
+    }
+    void FitText(){
+        var box=input;if(box==null)return;var v=View();double k=(double)v.Width/doc.Width;
+        int min=Math.Max(box.Font.Height,(int)(textDoc.Height*k));
+        int need=TextRenderer.MeasureText(box.Text+"W",box.Font,new Size(box.Width,int.MaxValue),TextFormatFlags.WordBreak|TextFormatFlags.TextBoxControl).Height;
+        box.Height=Math.Min(Math.Max(min,need),Math.Max(min,v.Bottom-box.Top));canvas.Invalidate();
+    }
+    void DropText(){if(input==null)return;var box=input;input=null;var f=textFont;textFont=null;box.Dispose();if(f!=null)f.Dispose();canvas.Focus();canvas.Invalidate();}
     void CommitText(){
         if(input==null)return;
         if(input.Text.Trim().Length>0){
-            var v=View();double k=(double)v.Width/doc.Width;var b=input.Bounds;
-            var area=new RectangleF((float)((b.X-v.X)/k),(float)((b.Y-v.Y)/k),(float)(b.Width/k)+2,doc.Height);
+            var area=new RectangleF(textDoc.X,textDoc.Y,textDoc.Width+2,doc.Height-textDoc.Y);
             Snapshot();using(var g=Graphics.FromImage(doc))using(var brush=new SolidBrush(ink))using(var font=new Font("Microsoft YaHei UI",FontPx(),GraphicsUnit.Pixel)){
                 g.SmoothingMode=SmoothingMode.AntiAlias;g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;g.DrawString(input.Text,font,brush,area);}
         }

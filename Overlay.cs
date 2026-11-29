@@ -53,7 +53,7 @@ partial class Picker {
         foreach(int width in new[]{2,3,6,10}){int n=width;sizes[n]=Swatch(Glyphs.Dot(n),L.T("粗细")+" "+n+" px",delegate{weight=n;Restyle();});}
         palette.Items.Add(new ToolStripSeparator());
         string[] names={"红色","橙色","黄色","绿色","蓝色","紫色","黑色","白色"};
-        Color[] colors={ink,Color.FromArgb(255,140,0),Color.FromArgb(255,200,0),Color.FromArgb(46,184,92),Accent,Color.FromArgb(140,90,220),Color.FromArgb(30,30,30),Color.White};
+        Color[] colors={Color.FromArgb(240,55,68),Color.FromArgb(255,140,0),Color.FromArgb(255,200,0),Color.FromArgb(46,184,92),Accent,Color.FromArgb(140,90,220),Color.FromArgb(30,30,30),Color.White};
         for(int i=0;i<colors.Length;i++){Color c=colors[i];swatches.Add(new KeyValuePair<Color,ToolStripButton>(c,Swatch(Glyphs.Swatch(c),names[i],delegate{ink=c;Restyle();})));}
         Restyle();
         Shown+=delegate{Bounds=desktop;Activate();pointer=PointToClient(MousePosition);

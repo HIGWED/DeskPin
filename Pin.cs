@@ -48,11 +48,14 @@ class Pin:Form {
     Point Middle(){return new Point(ClientSize.Width/2,ClientSize.Height/2);}
     // Zoom around a point of the pin so the pixel under it stays still.
     void Zoom(double z,Point at){
-        CommitText();z=Math.Max(0.1,Math.Min(8,z));if(Math.Abs(z-zoom)<1e-6)return;
+        CommitText();z=Math.Max(Math.Min(0.1,MaxZoom()),Math.Min(Math.Min(8,MaxZoom()),z));if(Math.Abs(z-zoom)<1e-6)return;
         double ix=at.X/zoom,iy=at.Y/zoom;var screen=PointToScreen(at);
         zoom=z;ResizePin();Location=new Point(screen.X-(int)Math.Round(ix*zoom),screen.Y-(int)Math.Round(iy*zoom));
         if(percent!=null)percent.Text=Math.Round(zoom*100)+"%";Invalidate();
     }
+    // Windows will not make a window larger than its max track size. Zooming past that would stretch the
+    // image to a smaller window than expected and put marks in the wrong place, so zoom stops there.
+    double MaxZoom(){var max=SystemInformation.MaxWindowTrackSize;return Math.Min((double)max.Width/doc.Width,(double)max.Height/doc.Height);}
     Point Image(Point c){return new Point(Math.Max(0,Math.Min(doc.Width-1,(int)(c.X/zoom))),Math.Max(0,Math.Min(doc.Height-1,(int)(c.Y/zoom))));}
 
     void BeginEdit(){
@@ -67,7 +70,7 @@ class Pin:Form {
         foreach(int width in new[]{2,3,6,10}){int n=width;sizes[n]=Small(palette,Glyphs.Dot(n),L.T("粗细")+" "+n+" px",delegate{weight=n;Restyle();});}
         palette.Items.Add(new ToolStripSeparator());
         string[] names={"红色","橙色","黄色","绿色","蓝色","紫色","黑色","白色"};
-        Color[] colors={ink,Color.FromArgb(255,140,0),Color.FromArgb(255,200,0),Color.FromArgb(46,184,92),Accent,Color.FromArgb(140,90,220),Color.FromArgb(30,30,30),Color.White};
+        Color[] colors={Color.FromArgb(240,55,68),Color.FromArgb(255,140,0),Color.FromArgb(255,200,0),Color.FromArgb(46,184,92),Accent,Color.FromArgb(140,90,220),Color.FromArgb(30,30,30),Color.White};
         for(int i=0;i<colors.Length;i++){Color c=colors[i];swatches.Add(new KeyValuePair<Color,ToolStripButton>(c,Small(palette,Glyphs.Swatch(c),names[i],delegate{ink=c;Restyle();})));}
         palette.Items.Add(new ToolStripSeparator());
         Small(palette,Glyphs.Make("缩小",Glyphs.Ink),"缩小",delegate{BarZoom(zoom/1.25);});
