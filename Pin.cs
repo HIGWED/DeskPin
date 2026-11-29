@@ -16,7 +16,7 @@ class ToolWindow:Form {
 
 // Desktop pin. A single click opens the toolbar and the image is edited in place.
 class Pin:Form {
-    Bitmap doc,canvas;double zoom;Point grab,initial,press;bool dragging,moved;
+    Bitmap doc,canvas;double zx,zy;Point grab,initial,press;bool dragging,moved;int edge;Rectangle startBounds;
     readonly List<Picker.Mark> history=new List<Picker.Mark>();
     readonly Stack<Picker.Mark> future=new Stack<Picker.Mark>();
     readonly Dictionary<string,ToolStripButton> buttons=new Dictionary<string,ToolStripButton>();
@@ -32,31 +32,62 @@ class Pin:Form {
     public Pin(Bitmap b,Point pos){
         doc=b;FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.Manual;AutoScaleMode=AutoScaleMode.None;
         Text=L.T("桌面贴图");TopMost=true;ShowInTaskbar=false;DoubleBuffered=true;KeyPreview=true;Cursor=Cursors.SizeAll;Font=Glyphs.UiFont(9f,FontStyle.Regular);
-        var area=Screen.FromPoint(pos).WorkingArea;zoom=Math.Min(1,Math.Min((double)area.Width/b.Width,(double)area.Height/b.Height));ResizePin();
+        var area=Screen.FromPoint(pos).WorkingArea;zx=zy=Math.Min(1,Math.Min((double)area.Width/b.Width,(double)area.Height/b.Height));ResizePin();
         Location=new Point(Math.Max(area.Left,Math.Min(pos.X,area.Right-Width)),Math.Max(area.Top,Math.Min(pos.Y,area.Bottom-Height)));
         var menu=new ContextMenuStrip{Font=Font};
         menu.Items.Add(L.T("编辑贴图"),null,delegate{BeginEdit();});
-        menu.Items.Add(L.T("放大"),null,delegate{Zoom(zoom*1.25,Middle());});menu.Items.Add(L.T("缩小"),null,delegate{Zoom(zoom/1.25,Middle());});
-        menu.Items.Add(L.T("原始大小"),null,delegate{Zoom(1,Middle());});
+        menu.Items.Add(L.T("放大"),null,delegate{Zoom(1.25,Middle());});menu.Items.Add(L.T("缩小"),null,delegate{Zoom(1/1.25,Middle());});
+        menu.Items.Add(L.T("加宽"),null,delegate{Stretch(zx*1.25,zy,Middle());});menu.Items.Add(L.T("变窄"),null,delegate{Stretch(zx/1.25,zy,Middle());});
+        menu.Items.Add(L.T("加高"),null,delegate{Stretch(zx,zy*1.25,Middle());});menu.Items.Add(L.T("变矮"),null,delegate{Stretch(zx,zy/1.25,Middle());});
+        menu.Items.Add(L.T("原始大小"),null,delegate{Stretch(1,1,Middle());});
         var top=new ToolStripMenuItem(L.T("置顶")){Checked=true,CheckOnClick=true};top.CheckedChanged+=delegate{TopMost=top.Checked;if(tools!=null)tools.TopMost=TopMost;};menu.Items.Add(top);
         menu.Items.Add(L.T("复制"),null,delegate{Copy();});menu.Items.Add(L.T("另存为…"),null,delegate{Save();});menu.Items.Add(L.T("关闭贴图"),null,delegate{Close();});ContextMenuStrip=menu;
         Move+=delegate{Place();};Resize+=delegate{Place();};
         FormClosed+=delegate{EndEdit();doc.Dispose();menu.Dispose();Font.Dispose();};
     }
     public void Replace(Bitmap b){EndEdit();doc.Dispose();doc=b;ResizePin();Invalidate();}
-    void ResizePin(){Size=new Size(Math.Max(1,(int)Math.Round(doc.Width*zoom)),Math.Max(1,(int)Math.Round(doc.Height*zoom)));}
+    void ResizePin(){Size=new Size(Math.Max(1,(int)Math.Round(doc.Width*zx)),Math.Max(1,(int)Math.Round(doc.Height*zy)));}
     Point Middle(){return new Point(ClientSize.Width/2,ClientSize.Height/2);}
-    // Zoom around a point of the pin so the pixel under it stays still.
-    void Zoom(double z,Point at){
-        CommitText();z=Math.Max(Math.Min(0.1,MaxZoom()),Math.Min(Math.Min(8,MaxZoom()),z));if(Math.Abs(z-zoom)<1e-6)return;
-        double ix=at.X/zoom,iy=at.Y/zoom;var screen=PointToScreen(at);
-        zoom=z;ResizePin();Location=new Point(screen.X-(int)Math.Round(ix*zoom),screen.Y-(int)Math.Round(iy*zoom));
-        if(percent!=null)percent.Text=Math.Round(zoom*100)+"%";Invalidate();
+    // Width and height scale separately: the wheel scales both, Shift+wheel or the left/right edges change
+    // only the width, Alt+wheel or the top/bottom edges change only the height.
+    void Zoom(double factor,Point at){Stretch(zx*factor,zy*factor,at);}
+    // Scale around a point of the pin so the pixel under it stays still.
+    void Stretch(double nx,double ny,Point at){
+        CommitText();nx=ClampX(nx);ny=ClampY(ny);if(Math.Abs(nx-zx)<1e-6&&Math.Abs(ny-zy)<1e-6)return;
+        double ix=at.X/zx,iy=at.Y/zy;var screen=PointToScreen(at);
+        zx=nx;zy=ny;ResizePin();Location=new Point(screen.X-(int)Math.Round(ix*zx),screen.Y-(int)Math.Round(iy*zy));
+        ShowPercent();Invalidate();
     }
-    // Windows will not make a window larger than its max track size. Zooming past that would stretch the
-    // image to a smaller window than expected and put marks in the wrong place, so zoom stops there.
-    double MaxZoom(){var max=SystemInformation.MaxWindowTrackSize;return Math.Min((double)max.Width/doc.Width,(double)max.Height/doc.Height);}
-    Point Image(Point c){return new Point(Math.Max(0,Math.Min(doc.Width-1,(int)(c.X/zoom))),Math.Max(0,Math.Min(doc.Height-1,(int)(c.Y/zoom))));}
+    void ShowPercent(){if(percent!=null)percent.Text=Math.Abs(zx-zy)<0.005?Math.Round(zx*100)+"%":Math.Round(zx*100)+"×"+Math.Round(zy*100)+"%";}
+    // Windows will not make a window larger than its max track size. Scaling past that would stretch the
+    // image to a smaller window than expected and put marks in the wrong place, so each axis stops there.
+    double ClampX(double z){double max=(double)SystemInformation.MaxWindowTrackSize.Width/doc.Width;return Math.Max(Math.Min(0.1,max),Math.Min(Math.Min(8,max),z));}
+    double ClampY(double z){double max=(double)SystemInformation.MaxWindowTrackSize.Height/doc.Height;return Math.Max(Math.Min(0.1,max),Math.Min(Math.Min(8,max),z));}
+    int EdgeAt(Point p){
+        int k=Glyphs.Px(6),e=0;if(Width<k*4||Height<k*4)return 0;
+        if(p.X<k)e|=1;else if(p.X>=Width-k)e|=2;
+        if(p.Y<k)e|=4;else if(p.Y>=Height-k)e|=8;
+        return e;
+    }
+    static Cursor EdgeCursor(int e){
+        if(e==5||e==10)return Cursors.SizeNWSE;if(e==6||e==9)return Cursors.SizeNESW;
+        return (e&3)!=0?Cursors.SizeWE:Cursors.SizeNS;
+    }
+    Cursor ToolCursor(){return !Editing||tool=="移动"?Cursors.SizeAll:tool=="文字"?Cursors.IBeam:Cursors.Cross;}
+    // Drag an edge to stretch one direction; drag a corner to change both freely.
+    void ResizeFromEdge(){
+        Point m=MousePosition;int dx=m.X-grab.X,dy=m.Y-grab.Y;var r=startBounds;
+        if((edge&3)!=0){
+            int w=(edge&1)!=0?r.Width-dx:r.Width+dx;double nx=ClampX(Math.Max(16,w)/(double)doc.Width);
+            int nw=Math.Max(1,(int)Math.Round(doc.Width*nx));zx=nx;r.X=(edge&1)!=0?startBounds.Right-nw:r.X;r.Width=nw;
+        }
+        if((edge&12)!=0){
+            int h=(edge&4)!=0?r.Height-dy:r.Height+dy;double ny=ClampY(Math.Max(16,h)/(double)doc.Height);
+            int nh=Math.Max(1,(int)Math.Round(doc.Height*ny));zy=ny;r.Y=(edge&4)!=0?startBounds.Bottom-nh:r.Y;r.Height=nh;
+        }
+        Bounds=r;ShowPercent();Invalidate();
+    }
+    Point Image(Point c){return new Point(Math.Max(0,Math.Min(doc.Width-1,(int)(c.X/zx))),Math.Max(0,Math.Min(doc.Height-1,(int)(c.Y/zy))));}
 
     void BeginEdit(){
         if(Editing)return;canvas=(Bitmap)doc.Clone();
@@ -73,12 +104,12 @@ class Pin:Form {
         Color[] colors={Color.FromArgb(240,55,68),Color.FromArgb(255,140,0),Color.FromArgb(255,200,0),Color.FromArgb(46,184,92),Accent,Color.FromArgb(140,90,220),Color.FromArgb(30,30,30),Color.White};
         for(int i=0;i<colors.Length;i++){Color c=colors[i];swatches.Add(new KeyValuePair<Color,ToolStripButton>(c,Small(palette,Glyphs.Swatch(c),names[i],delegate{ink=c;Restyle();})));}
         palette.Items.Add(new ToolStripSeparator());
-        Small(palette,Glyphs.Make("缩小",Glyphs.Ink),"缩小",delegate{BarZoom(zoom/1.25);});
-        percent=new ToolStripLabel(Math.Round(zoom*100)+"%"){AutoSize=false,Width=Glyphs.Px(52),ToolTipText=L.T("点击恢复原始大小")};percent.Click+=delegate{BarZoom(1);};palette.Items.Add(percent);
-        Small(palette,Glyphs.Make("放大",Glyphs.Ink),"放大",delegate{BarZoom(zoom*1.25);});
+        Small(palette,Glyphs.Make("缩小",Glyphs.Ink),"缩小",delegate{BarZoom(1/1.25);});
+        percent=new ToolStripLabel(""){AutoSize=false,Width=Glyphs.Px(76),ToolTipText=L.T("点击恢复原始大小")};percent.Click+=delegate{holdTools=true;try{Stretch(1,1,Middle());}finally{holdTools=false;}};palette.Items.Add(percent);
+        Small(palette,Glyphs.Make("放大",Glyphs.Ink),"放大",delegate{BarZoom(1.25);});
         tools.Controls.Add(bar);tools.Controls.Add(palette);bar.PerformLayout();palette.PerformLayout();
         EventHandler relayout=delegate{Arrange(bar,palette);};bar.SizeChanged+=relayout;palette.SizeChanged+=relayout;Arrange(bar,palette);
-        Choose("矩形");Restyle();Place();tools.Show(this);Arrange(bar,palette);Activate();Invalidate();
+        Choose("矩形");Restyle();ShowPercent();Place();tools.Show(this);Arrange(bar,palette);Activate();Invalidate();
     }
     // Stack the two rows and size the window from their real sizes, which can change after the window is shown.
     void Arrange(ToolStrip bar,ToolStrip palette){
@@ -113,7 +144,7 @@ class Pin:Form {
     void Sync(){if(buttons.ContainsKey("撤销")){buttons["撤销"].Enabled=history.Count>0;buttons["重做"].Enabled=future.Count>0;}}
     bool holdTools;
     // Zooming from the toolbar keeps the toolbar still, so repeated clicks land on the same button.
-    void BarZoom(double z){holdTools=true;try{Zoom(z,Middle());}finally{holdTools=false;}}
+    void BarZoom(double factor){holdTools=true;try{Zoom(factor,Middle());}finally{holdTools=false;}}
     void Place(){
         if(tools==null||holdTools)return;var area=Screen.FromControl(this).WorkingArea;int gap=Glyphs.Px(6);
         int x=Math.Max(area.Left,Math.Min(Right-tools.Width,area.Right-tools.Width));
@@ -137,7 +168,7 @@ class Pin:Form {
     void Copy(){CommitText();Clipboard.SetImage(Current);}
     void Save(){CommitText();Desk.Save(Current);}
 
-    Font ScreenFont(){return new Font("Microsoft YaHei UI",(float)Math.Max(6,(12+weight*2)*zoom),GraphicsUnit.Pixel);}
+    Font ScreenFont(){return new Font("Microsoft YaHei UI",(float)Math.Max(6,(12+weight*2)*zx),GraphicsUnit.Pixel);}
     // Text: drag a box on the pin, then type in it. A plain click gives a default box.
     void StartText(Rectangle r){
         int px=12+weight*2;
@@ -145,7 +176,7 @@ class Pin:Form {
         r.X=Math.Max(0,Math.Min(r.X,doc.Width-r.Width));r.Y=Math.Max(0,Math.Min(r.Y,doc.Height-r.Height));
         var font=ScreenFont();
         input=new TextBox{Multiline=true,AcceptsReturn=true,WordWrap=true,ScrollBars=ScrollBars.None,BorderStyle=BorderStyle.None,Font=font,ForeColor=ink,BackColor=Picker.Backdrop(ink),
-            Bounds=new Rectangle((int)(r.X*zoom),(int)(r.Y*zoom),Math.Max(8,(int)(r.Width*zoom)),Math.Max(font.Height,(int)(r.Height*zoom)))};
+            Bounds=new Rectangle((int)(r.X*zx),(int)(r.Y*zy),Math.Max(8,(int)(r.Width*zx)),Math.Max(font.Height,(int)(r.Height*zy)))};
         textArea=input.Bounds;input.TextChanged+=delegate{Fit();};
         Controls.Add(input);input.Focus();Invalidate();
     }
@@ -159,16 +190,16 @@ class Pin:Form {
         if(input==null)return;var b=input.Bounds;
         if(input.Text.Trim().Length>0){
             var m=new Picker.Mark("文字",ink,weight,Point.Empty,Whole);
-            m.Area=new Rectangle((int)(b.X/zoom),(int)(b.Y/zoom),Math.Max(1,(int)(b.Width/zoom)),Math.Max(1,(int)(b.Height/zoom)));m.Text=input.Text;Add(m);
+            m.Area=new Rectangle((int)(b.X/zx),(int)(b.Y/zy),Math.Max(1,(int)(b.Width/zx)),Math.Max(1,(int)(b.Height/zy)));m.Text=input.Text;Add(m);
         }DropText();
     }
 
     protected override void OnPaint(PaintEventArgs e){
         var g=e.Graphics;
-        g.InterpolationMode=zoom>=1?InterpolationMode.NearestNeighbor:InterpolationMode.HighQualityBicubic;g.PixelOffsetMode=PixelOffsetMode.Half;
+        g.InterpolationMode=Math.Min(zx,zy)>=1?InterpolationMode.NearestNeighbor:InterpolationMode.HighQualityBicubic;g.PixelOffsetMode=PixelOffsetMode.Half;
         g.DrawImage(Current,ClientRectangle,new Rectangle(Point.Empty,doc.Size),GraphicsUnit.Pixel);
         g.PixelOffsetMode=PixelOffsetMode.Default;
-        if(pending!=null){var state=g.Save();g.ScaleTransform((float)zoom,(float)zoom);pending.Paint(g);g.Restore(state);}
+        if(pending!=null){var state=g.Save();g.ScaleTransform((float)zx,(float)zy);pending.Paint(g);g.Restore(state);}
         if(!textArea.IsEmpty){var r=textArea;if(input!=null)r=input.Bounds;r.Inflate(3,3);using(var pen=new Pen(Accent,1.5f){DashStyle=DashStyle.Dash})g.DrawRectangle(pen,r);}
         if(Editing)using(var pen=new Pen(Accent,2))g.DrawRectangle(pen,1,1,ClientSize.Width-2,ClientSize.Height-2);
     }
@@ -176,6 +207,7 @@ class Pin:Form {
     protected override void OnMouseDown(MouseEventArgs e){
         if(e.Button!=MouseButtons.Left)return;
         bool typing=input!=null;CommitText();press=MousePosition;moved=false;
+        if((edge=EdgeAt(e.Location))!=0){grab=MousePosition;startBounds=Bounds;Capture=true;return;}
         if(!Editing||tool=="移动"){grab=MousePosition;initial=Location;dragging=true;Capture=true;return;}
         var p=Image(e.Location);
         if(tool=="文字"){if(typing)return;sizingText=true;anchor=p;textArea=Rectangle.Empty;Capture=true;return;}
@@ -183,18 +215,24 @@ class Pin:Form {
     }
     protected override void OnMouseMove(MouseEventArgs e){
         if(Math.Abs(MousePosition.X-press.X)+Math.Abs(MousePosition.Y-press.Y)>3)moved=true;
+        if(edge!=0&&Capture){ResizeFromEdge();return;}
+        if(e.Button==MouseButtons.None&&!sizingText&&pending==null){int h=EdgeAt(e.Location);Cursor=h!=0?EdgeCursor(h):ToolCursor();}
         if(dragging&&Capture){Point p=MousePosition;Location=new Point(initial.X+p.X-grab.X,initial.Y+p.Y-grab.Y);return;}
-        if(sizingText){var r=Desk.Box(anchor,Image(e.Location));textArea=new Rectangle((int)(r.X*zoom),(int)(r.Y*zoom),(int)((r.Width+1)*zoom),(int)((r.Height+1)*zoom));Invalidate();return;}
+        if(sizingText){var r=Desk.Box(anchor,Image(e.Location));textArea=new Rectangle((int)(r.X*zx),(int)(r.Y*zy),(int)((r.Width+1)*zx),(int)((r.Height+1)*zy));Invalidate();return;}
         if(pending!=null){pending.Update(Image(e.Location));Invalidate();}
     }
     protected override void OnMouseUp(MouseEventArgs e){
         if(e.Button!=MouseButtons.Left)return;
+        if(edge!=0){edge=0;Capture=false;return;}
         if(dragging){dragging=false;Capture=false;if(!moved&&!Editing)BeginEdit();return;}
         Capture=false;
         if(sizingText){sizingText=false;var r=Desk.Box(anchor,Image(e.Location));r.Width++;r.Height++;StartText(r);return;}
         if(pending!=null){pending.Update(Image(e.Location));if(!moved&&pending.Type!="编号"){pending.Dispose();pending=null;Invalidate();return;}if(pending.Type=="马赛克")pending.Pixelate(canvas);var m=pending;pending=null;Add(m);}
     }
-    protected override void OnMouseWheel(MouseEventArgs e){Zoom(zoom*Math.Pow(1.2,e.Delta/120.0),e.Location);}
+    protected override void OnMouseWheel(MouseEventArgs e){
+        double f=Math.Pow(1.2,e.Delta/120.0);var mods=ModifierKeys;
+        if((mods&Keys.Shift)!=0)Stretch(zx*f,zy,e.Location);else if((mods&Keys.Alt)!=0)Stretch(zx,zy*f,e.Location);else Zoom(f,e.Location);
+    }
     protected override bool ProcessCmdKey(ref Message msg,Keys key){
         if(input!=null){if(key==Keys.Escape){DropText();return true;}if(key==Keys.Enter){CommitText();return true;}return base.ProcessCmdKey(ref msg,key);}
         switch(key){
@@ -203,9 +241,9 @@ class Pin:Form {
             case Keys.Control|Keys.S:Save();return true;
             case Keys.Control|Keys.Z:Travel(false);return true;
             case Keys.Control|Keys.Y:Travel(true);return true;
-            case Keys.Control|Keys.Oemplus:case Keys.Control|Keys.Add:Zoom(zoom*1.25,Middle());return true;
-            case Keys.Control|Keys.OemMinus:case Keys.Control|Keys.Subtract:Zoom(zoom/1.25,Middle());return true;
-            case Keys.Control|Keys.D0:case Keys.Control|Keys.NumPad0:Zoom(1,Middle());return true;
+            case Keys.Control|Keys.Oemplus:case Keys.Control|Keys.Add:Zoom(1.25,Middle());return true;
+            case Keys.Control|Keys.OemMinus:case Keys.Control|Keys.Subtract:Zoom(1/1.25,Middle());return true;
+            case Keys.Control|Keys.D0:case Keys.Control|Keys.NumPad0:Stretch(1,1,Middle());return true;
         }return base.ProcessCmdKey(ref msg,key);
     }
 }
