@@ -41,18 +41,20 @@ class Home:Form {
     ToolStripMenuItem openItem,exitItem,langItem,zhItem,jaItem;
     int hotkey;bool busy;
     public Home() {
-        StartPosition=FormStartPosition.CenterScreen; AutoScaleMode=AutoScaleMode.Dpi;
-        ClientSize=new Size(430,190); FormBorderStyle=FormBorderStyle.FixedSingle; MaximizeBox=false;
-        Font=new Font("Microsoft YaHei UI",10);BackColor=Color.White;
-        var bar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=68,Padding=new Padding(12,14,12,4)};
+        StartPosition=FormStartPosition.CenterScreen; AutoScaleMode=AutoScaleMode.None;
+        // Sizes are written for 100% scaling and multiplied by the screen scale (125%, 150%...) here,
+        // so the layout grows together with the point-sized font instead of the text outgrowing the window.
+        ClientSize=new Size(Glyphs.Px(430),Glyphs.Px(190)); FormBorderStyle=FormBorderStyle.FixedSingle; MaximizeBox=false;
+        Font=Glyphs.UiFont(9f,FontStyle.Regular);BackColor=Color.White;
+        var bar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=Glyphs.Px(68),Padding=new Padding(Glyphs.Px(12),Glyphs.Px(14),Glyphs.Px(12),Glyphs.Px(4))};
         string[] icons={"矩形","窗口","桌面"};
         var menu=new ContextMenuStrip();
         for(int i=0;i<3;i++) {
             int mode=i;
             bool main=i==0;
-            var btn=new Button{Width=123,Height=40,FlatStyle=FlatStyle.Flat,Cursor=Cursors.Hand,
+            var btn=new Button{Width=Glyphs.Px(123),Height=Glyphs.Px(40),FlatStyle=FlatStyle.Flat,Cursor=Cursors.Hand,
                 Image=Glyphs.Make(icons[i],main?Color.White:Glyphs.Ink),TextImageRelation=TextImageRelation.ImageBeforeText,
-                BackColor=main?Glyphs.Accent:Color.FromArgb(244,246,249),ForeColor=main?Color.White:Glyphs.Ink,Margin=new Padding(0,0,10,0)};
+                BackColor=main?Glyphs.Accent:Color.FromArgb(244,246,249),ForeColor=main?Color.White:Glyphs.Ink,Margin=new Padding(0,0,Glyphs.Px(10),0)};
             btn.FlatAppearance.BorderColor=main?Glyphs.Accent:Color.FromArgb(214,219,226);
             btn.FlatAppearance.MouseOverBackColor=main?Color.FromArgb(16,132,224):Color.FromArgb(232,238,246);
             btn.Click+=delegate{Shot(mode);}; bar.Controls.Add(btn);shots.Add(btn);
@@ -67,12 +69,12 @@ class Home:Form {
         menu.Items.Add(new ToolStripSeparator());menu.Items.Add(langItem);menu.Items.Add(openItem);menu.Items.Add(exitItem);
         tray.Icon=SystemIcons.Application; tray.ContextMenuStrip=menu; tray.Visible=true;
         tray.DoubleClick+=delegate{Reveal();};
-        var bottom=new Panel{Dock=DockStyle.Bottom,Height=40,Padding=new Padding(12,4,12,8)};
-        lang.DropDownStyle=ComboBoxStyle.DropDownList;lang.Items.AddRange(new object[]{"中文","日本語"});lang.Width=110;lang.Dock=DockStyle.Right;
+        var bottom=new Panel{Dock=DockStyle.Bottom,Height=Glyphs.Px(40),Padding=new Padding(Glyphs.Px(12),Glyphs.Px(4),Glyphs.Px(12),Glyphs.Px(8))};
+        lang.DropDownStyle=ComboBoxStyle.DropDownList;lang.Items.AddRange(new object[]{"中文","日本語"});lang.Width=Glyphs.Px(110);lang.Dock=DockStyle.Right;
         lang.SelectedIndex=L.Ja?1:0;lang.SelectedIndexChanged+=delegate{ChangeLanguage(lang.SelectedIndex==1);};
-        langLabel.Dock=DockStyle.Right;langLabel.AutoSize=false;langLabel.Width=80;langLabel.TextAlign=ContentAlignment.MiddleRight;langLabel.ForeColor=Color.FromArgb(100,106,116);
+        langLabel.Dock=DockStyle.Right;langLabel.AutoSize=false;langLabel.Width=Glyphs.Px(80);langLabel.TextAlign=ContentAlignment.MiddleRight;langLabel.ForeColor=Color.FromArgb(100,106,116);
         bottom.Controls.Add(langLabel);bottom.Controls.Add(lang);
-        help.Dock=DockStyle.Fill; help.Padding=new Padding(14,6,8,4); help.ForeColor=Color.FromArgb(100,106,116); Controls.Add(help); Controls.Add(bottom); Controls.Add(bar);
+        help.Dock=DockStyle.Fill; help.Padding=new Padding(Glyphs.Px(14),Glyphs.Px(6),Glyphs.Px(8),Glyphs.Px(4)); help.ForeColor=Color.FromArgb(100,106,116); Controls.Add(help); Controls.Add(bottom); Controls.Add(bar);
         Resize+=delegate{if(WindowState==FormWindowState.Minimized) Hide();};
         Shown+=delegate {
             bool ok=RegisterHotKey(Handle,17,0x4003,(uint)Keys.A);
@@ -142,7 +144,7 @@ class Editor:Form {
     TextBox input;ToolStripButton swatch;Rectangle textDoc;Font textFont;
     public Editor(Bitmap b,Point pos,Pin pin=null){
         doc=b;origin=pos;existing=pin;Text=L.T("截图编辑");KeyPreview=true;StartPosition=FormStartPosition.CenterScreen;
-        Size=new Size(Math.Min(1040,Screen.FromPoint(pos).WorkingArea.Width),Math.Min(720,Screen.FromPoint(pos).WorkingArea.Height));MinimumSize=new Size(420,250);
+        AutoScaleMode=AutoScaleMode.None;Size=new Size(Math.Min(Glyphs.Px(1040),Screen.FromPoint(pos).WorkingArea.Width),Math.Min(Glyphs.Px(720),Screen.FromPoint(pos).WorkingArea.Height));MinimumSize=new Size(Glyphs.Px(420),Glyphs.Px(250));
         var status=new StatusStrip();status.Items.Add(info);
         Font=Glyphs.UiFont(9f,FontStyle.Regular);
         canvas.Dock=DockStyle.Fill;canvas.BackColor=Color.FromArgb(36,40,47);canvas.Cursor=Cursors.Cross;
@@ -154,7 +156,7 @@ class Editor:Form {
         }
         strip.Items.Add(new ToolStripSeparator());
         swatch=Add(strip,"颜色",delegate{using(var d=new ColorDialog{Color=ink,FullOpen=true})if(d.ShowDialog()==DialogResult.OK){ink=d.Color;Paintbox();}});swatch.ToolTipText=L.T("选择画笔、文字和遮盖颜色");Paintbox();
-        var widths=new ToolStripComboBox{DropDownStyle=ComboBoxStyle.DropDownList,AutoSize=false,Width=50};
+        var widths=new ToolStripComboBox{DropDownStyle=ComboBoxStyle.DropDownList,AutoSize=false,Width=Glyphs.Px(56)};
         widths.Items.AddRange(new object[]{"2 px","4 px","8 px","16 px"});widths.SelectedIndex=1;widths.SelectedIndexChanged+=delegate{weight=2<<widths.SelectedIndex;};strip.Items.Add(widths);
         Add(actions,"撤销",delegate{Travel(undo,redo);});Add(actions,"重做",delegate{Travel(redo,undo);});
         actions.Items.Add(new ToolStripSeparator());
