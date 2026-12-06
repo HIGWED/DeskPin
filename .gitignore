@@ -2,3 +2,4 @@ backup/
 DeskPin.exe
 *.new.exe
 *.pdb
+tests/*.exe
