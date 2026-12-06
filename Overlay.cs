@@ -42,6 +42,7 @@ partial class Picker {
         foreach(string name in new[]{"直线","遮盖"}){string n=name;more.DropDownItems.Add(L.T(n),Glyphs.Make(n,Glyphs.Ink),delegate{Choose(n);});}
         more.DropDownItems.Add(new ToolStripSeparator());
         more.DropDownItems.Add(L.T("滚动长截图"),null,delegate{Live(false);});
+        more.DropDownItems.Add(L.T("横向滚动截图"),null,delegate{Live(false,true);});
         more.DropDownItems.Add(L.T("录制 GIF"),null,delegate{Live(true);});
         more.DropDownItems.Add(L.T("提取文字 OCR"),null,delegate{Recognize();});
         more.DropDown.Font=Font;Hint(more,L.T("更多工具"));bar.Items.Add(more);

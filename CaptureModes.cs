@@ -88,11 +88,12 @@ partial class Picker {
     [DllImport("user32")]static extern bool RegisterHotKey(IntPtr h,int id,uint mods,uint vk);
     [DllImport("user32")]static extern bool UnregisterHotKey(IntPtr h,int id);
     Timer timer;Bitmap lastPage,longImage,candidate;bool candidateHandled;GifWriter movie;DateTime started;int recorded;
-    bool live,video;
-    void Live(bool gif){
-        CommitText();string tip=gif?L.T("开始后录制选区，F8 完成，F9 取消。最多录制 45 秒。"):L.T("开始后在原窗口向下滚动，每次保留至少三分之一重叠区域，停顿片刻会自动拼接，也可按 F7 手动接一屏。F8 完成并编辑长图，F9 取消。选区应避开固定标题栏。");
-        if(MessageBox.Show(this,tip,gif?L.T("录制 GIF"):L.T("滚动长截图"),MessageBoxButtons.OKCancel)!=DialogResult.OK)return;
-        video=gif;
+    bool live,video,across;
+    // across: horizontal scroll capture, pages are joined left to right instead of top to bottom.
+    void Live(bool gif,bool sideways=false){
+        CommitText();string tip=gif?L.T("开始后录制选区，F8 完成，F9 取消。最多录制 45 秒。"):sideways?L.T("开始后在原窗口向右滚动（可用 Shift + 滚轮或拖动横向滚动条），每次保留至少三分之一重叠区域，停顿片刻会自动拼接，也可按 F7 手动接一屏。F8 完成并编辑长图，F9 取消。选区应避开固定的侧边栏。"):L.T("开始后在原窗口向下滚动，每次保留至少三分之一重叠区域，停顿片刻会自动拼接，也可按 F7 手动接一屏。F8 完成并编辑长图，F9 取消。选区应避开固定标题栏。");
+        if(MessageBox.Show(this,tip,gif?L.T("录制 GIF"):sideways?L.T("横向滚动截图"):L.T("滚动长截图"),MessageBoxButtons.OKCancel)!=DialogResult.OK)return;
+        video=gif;across=!gif&&sideways;
         if((!gif&&!RegisterHotKey(Handle,77,0x4000,(uint)Keys.F7))||!RegisterHotKey(Handle,78,0x4000,(uint)Keys.F8)||!RegisterHotKey(Handle,79,0x4000,(uint)Keys.F9)){
             ReleaseKeys();MessageBox.Show(this,L.T("F7、F8 或 F9 已被其他程序占用。"));return;
         }
@@ -114,13 +115,18 @@ partial class Picker {
             if((DateTime.UtcNow-started).TotalSeconds>=45||movie.Length>=100L*1024*1024)StopLive(true);
         }catch(Exception ex){StopLive(false);MessageBox.Show(this,ex.Message,L.T("录制失败"));}
     }
-    internal static int FindShift(Bitmap prev,Bitmap next){
-        int h=prev.Height,w=prev.Width;if(w!=next.Width||h!=next.Height||h<8)return -1;
+    internal static int FindShift(Bitmap prev,Bitmap next){return FindShift(prev,next,false);}
+    // Finds how far the content moved up (or left, when across) between two samples; -1 if no match.
+    internal static int FindShift(Bitmap prev,Bitmap next,bool across){
+        if(prev.Width!=next.Width||prev.Height!=next.Height)return -1;
+        // "Along" is the scroll direction, "side" the other axis.
+        int along=across?prev.Width:prev.Height,side=across?prev.Height:prev.Width;if(along<8)return -1;
         double best=double.MaxValue;int shift=-1;
-        for(int d=0;d<=h*2/3;d++){
-            long cost=0;int n=0;int rows=Math.Min(18,h-d);
-            for(int i=0;i<rows;i++){int y=(i+1)*(h-d)/(rows+1);
-                for(int j=1;j<=12;j++){int x=j*(w-1)/13;var a=prev.GetPixel(x,y+d);var b=next.GetPixel(x,y);
+        for(int d=0;d<=along*2/3;d++){
+            long cost=0;int n=0;int lines=Math.Min(18,along-d);
+            for(int i=0;i<lines;i++){int p=(i+1)*(along-d)/(lines+1);
+                for(int j=1;j<=12;j++){int q=j*(side-1)/13;
+                    var a=across?prev.GetPixel(p+d,q):prev.GetPixel(q,p+d);var b=across?next.GetPixel(p,q):next.GetPixel(q,p);
                     cost+=Math.Abs(a.R-b.R)+Math.Abs(a.G-b.G)+Math.Abs(a.B-b.B);n++;
                 }
             }
@@ -145,12 +151,15 @@ partial class Picker {
         catch(Exception ex){StopLive(false);MessageBox.Show(this,ex.Message);}
     }
     void MergePage(Bitmap b,bool manual){
-            int d=FindShift(lastPage,b);
+            int d=FindShift(lastPage,b,across);
             if(d==0){if(manual)System.Media.SystemSounds.Beep.Play();return;}
             if(d<0){if(manual)System.Media.SystemSounds.Exclamation.Play();return;}
-            if((long)(longImage.Height+d)*b.Width>32000000||longImage.Height+d>32000){StopLive(true);return;}
-            var merged=new Bitmap(b.Width,longImage.Height+d);using(var g=Graphics.FromImage(merged)){
-                g.DrawImageUnscaled(longImage,0,0);g.DrawImage(b,new Rectangle(0,longImage.Height,b.Width,d),new Rectangle(0,b.Height-d,b.Width,d),GraphicsUnit.Pixel);}
+            int w=across?longImage.Width+d:b.Width,h=across?b.Height:longImage.Height+d;
+            if((long)w*h>32000000||w>32000||h>32000){StopLive(true);return;}
+            var merged=new Bitmap(w,h);using(var g=Graphics.FromImage(merged)){
+                g.DrawImageUnscaled(longImage,0,0);
+                if(across)g.DrawImage(b,new Rectangle(longImage.Width,0,d,b.Height),new Rectangle(b.Width-d,0,d,b.Height),GraphicsUnit.Pixel);
+                else g.DrawImage(b,new Rectangle(0,longImage.Height,b.Width,d),new Rectangle(0,b.Height-d,b.Width,d),GraphicsUnit.Pixel);}
             longImage.Dispose();longImage=merged;lastPage.Dispose();lastPage=(Bitmap)b.Clone();System.Media.SystemSounds.Asterisk.Play();
     }
     void StopLive(bool keep){
