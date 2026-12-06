@@ -31,7 +31,7 @@ class Pin:Form {
     Rectangle Whole{get{return new Rectangle(Point.Empty,doc.Size);}}
     public Pin(Bitmap b,Point pos){
         doc=b;FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.Manual;AutoScaleMode=AutoScaleMode.None;
-        Text=L.T("桌面贴图");TopMost=true;ShowInTaskbar=false;DoubleBuffered=true;KeyPreview=true;Cursor=Cursors.SizeAll;Font=Glyphs.UiFont(9f,FontStyle.Regular);
+        Text=L.T("桌面贴图");TopMost=true;ShowInTaskbar=false;DoubleBuffered=true;ResizeRedraw=true;KeyPreview=true;Cursor=Cursors.SizeAll;Font=Glyphs.UiFont(9f,FontStyle.Regular);
         var area=Screen.FromPoint(pos).WorkingArea;zx=zy=Math.Min(1,Math.Min((double)area.Width/b.Width,(double)area.Height/b.Height));ResizePin();
         Location=new Point(Math.Max(area.Left,Math.Min(pos.X,area.Right-Width)),Math.Max(area.Top,Math.Min(pos.Y,area.Bottom-Height)));
         var menu=new ContextMenuStrip{Font=Font};
@@ -202,7 +202,17 @@ class Pin:Form {
         if(pending!=null){var state=g.Save();g.ScaleTransform((float)zx,(float)zy);pending.Paint(g);g.Restore(state);}
         if(!textArea.IsEmpty){var r=textArea;if(input!=null)r=input.Bounds;r.Inflate(3,3);using(var pen=new Pen(Accent,1.5f){DashStyle=DashStyle.Dash})g.DrawRectangle(pen,r);}
         if(Editing)using(var pen=new Pen(Accent,2))g.DrawRectangle(pen,1,1,ClientSize.Width-2,ClientSize.Height-2);
+        else Outline(g);
     }
+    // A dark outer line and a light inner line, so the pin's edge shows on light and dark backgrounds alike.
+    // It is drawn on screen only: copying and saving use the image itself.
+    void Outline(Graphics g){
+        int w=ClientSize.Width,h=ClientSize.Height;if(w<4||h<4)return;
+        using(var dark=new Pen(Color.FromArgb(70,70,70)))g.DrawRectangle(dark,0,0,w-1,h-1);
+        using(var light=new Pen(Color.FromArgb(200,255,255,255)))g.DrawRectangle(light,1,1,w-3,h-3);
+    }
+    // The system drop shadow lifts the pin off whatever is behind it.
+    protected override CreateParams CreateParams{get{var cp=base.CreateParams;cp.ClassStyle|=0x20000;return cp;}}
     protected override void OnMouseDoubleClick(MouseEventArgs e){if(e.Button==MouseButtons.Left&&!Editing)BeginEdit();}
     protected override void OnMouseDown(MouseEventArgs e){
         if(e.Button!=MouseButtons.Left)return;
