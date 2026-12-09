@@ -64,7 +64,8 @@ sealed class Toast: QuietForm {
     }
     public static readonly Color Good = Color.FromArgb(46, 160, 80), Busy = Color.FromArgb(0, 120, 212), Bad = Color.FromArgb(214, 120, 0);
     // ms = 0 keeps the message until Close() is called (used while something is still working).
-    public static Toast Pop(string message, Point near, Color color, int ms = 1800) {
+    // over: centre the message on this screen rectangle (e.g. a pin) instead of the bottom of the screen.
+    public static Toast Pop(string message, Point near, Color color, int ms = 1800, Rectangle? over = null) {
         if (current != null && !current.IsDisposed)
             current.Close();
         var t = new Toast(message, color, ms);
@@ -75,6 +76,12 @@ sealed class Toast: QuietForm {
         }
         var area = Screen.FromPoint(near).WorkingArea;
         t.Location = new Point(area.Left + (area.Width - t.Width) / 2, area.Bottom - t.Height - Glyphs.Px(48));
+        if (over.HasValue) {
+            var r = over.Value;
+            area = Screen.FromRectangle(r).WorkingArea;
+            t.Location = new Point(Math.Max(area.Left, Math.Min(area.Right - t.Width, r.X + (r.Width - t.Width) / 2)),
+                                   Math.Max(area.Top, Math.Min(area.Bottom - t.Height, r.Y + (r.Height - t.Height) / 2)));
+        }
         using (var path = Glyphs.Round(new RectangleF(0, 0, t.Width, t.Height), Glyphs.Px(10)))
             t.Region = new Region(path);
         t.Show();

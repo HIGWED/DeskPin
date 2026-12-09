@@ -206,7 +206,24 @@ partial class Picker {
     Bitmap lastPage, candidate;
     Stitch.Lines lastLines;
     Stitch.Strip longImage;
-    bool candidateHandled;
+    // Scroll capture only takes a screen after the user scrolls: the wheel (touchpad too), the scroll keys,
+    // or a drag that started outside the captured area (a scroll bar). Screens that change on their own
+    // (animations, videos, a blinking caret) are never joined. scrolledAt: Environment.TickCount of the last scroll.
+    bool scrolled;
+    int scrolledAt;
+    bool pressOutside;
+    Rectangle liveArea;
+    IntPtr mouseHook, keyHook;
+    HookProc mouseProc, keyProc;
+    delegate IntPtr HookProc(int code, IntPtr w, IntPtr l);
+    [StructLayout(LayoutKind.Sequential)]struct MouseHookData {
+        public int X, Y, MouseData, Flags, Time;
+        public IntPtr Extra;
+    }
+    [DllImport("user32", SetLastError = true)]static extern IntPtr SetWindowsHookEx(int id, HookProc proc, IntPtr module, uint thread);
+    [DllImport("user32")]static extern bool UnhookWindowsHookEx(IntPtr hook);
+    [DllImport("user32")]static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr w, IntPtr l);
+    [DllImport("kernel32", CharSet = CharSet.Unicode)]static extern IntPtr GetModuleHandle(string name);
     GifWriter movie;
     DateTime started;
     int recorded;
@@ -217,7 +234,7 @@ partial class Picker {
     // across: horizontal scroll capture, pages are joined left to right instead of top to bottom.
     void Live(bool gif, bool sideways = false) {
         CommitText();
-        string tip = gif ? L.T("开始后录制选区，F8 完成，F9 取消。最多录制 45 秒。") : sideways ? L.T("开始后在原窗口向右滚动（可用 Shift + 滚轮或拖动横向滚动条），每次保留至少三分之一重叠区域，停顿片刻会自动拼接，也可按 F7 手动接一屏。F8 完成并编辑长图，F9 取消。固定的侧边栏会自动识别。") : L.T("开始后在原窗口向下滚动，每次保留至少三分之一重叠区域，停顿片刻会自动拼接，也可按 F7 手动接一屏。F8 完成并编辑长图，F9 取消。固定的标题栏和底栏会自动识别。");
+        string tip = gif ? L.T("开始后录制选区，F8 完成，F9 取消。最多录制 45 秒。") : sideways ? L.T("开始后在原窗口向右滚动（Shift + 滚轮、触控板横向滑动或拖动横向滚动条）。每次滚动停下后截一屏并拼接，不滚动就不会截图；每次保留至少三分之一重叠区域。也可按 F7 手动接一屏。F8 完成并编辑长图，F9 取消。固定的侧边栏会自动识别。") : L.T("开始后在原窗口向下滚动（滚轮、触控板、拖动滚动条或翻页键）。每次滚动停下后截一屏并拼接，不滚动就不会截图；每次保留至少三分之一重叠区域。也可按 F7 手动接一屏。F8 完成并编辑长图，F9 取消。固定的标题栏和底栏会自动识别。");
         if (MessageBox.Show(this, tip, gif ? L.T("录制 GIF") : sideways ? L.T("横向滚动截图") : L.T("滚动长截图"), MessageBoxButtons.OKCancel) != DialogResult.OK)
             return;
         video = gif;
@@ -252,7 +269,13 @@ partial class Picker {
                 status.Result(across ? L.T("请向右滚动") : L.T("请向下滚动"), true);
             }
             status.Show();
-            timer = new Timer {Interval = gif ? 200 : 350};
+            if (!gif) {
+                liveArea = screenArea;
+                scrolled = false;
+                if (!WatchScrolling())
+                    status.Result(L.T("无法监听滚动，请滚动后按 F7 拼接"), false);
+            }
+            timer = new Timer {Interval = gif ? 200 : 150};
             timer.Tick += delegate {
                 if (video)
                     CaptureVideo();
@@ -269,6 +292,56 @@ partial class Picker {
     void ReleaseKeys() {
         foreach (int id in new[] {77, 78, 79})
             UnregisterHotKey(Handle, id);
+        StopWatching();
+    }
+    // Low-level mouse and keyboard hooks tell when the user scrolls, in any window. They only note the time:
+    // the screen is taken by the timer once scrolling has stopped.
+    bool WatchScrolling() {
+        mouseProc = OnMouseHook;
+        keyProc = OnKeyHook;
+        var module = GetModuleHandle(null);
+        mouseHook = SetWindowsHookEx(14, mouseProc, module, 0);
+        keyHook = SetWindowsHookEx(13, keyProc, module, 0);
+        return mouseHook != IntPtr.Zero;
+    }
+    void StopWatching() {
+        if (mouseHook != IntPtr.Zero)
+            UnhookWindowsHookEx(mouseHook);
+        if (keyHook != IntPtr.Zero)
+            UnhookWindowsHookEx(keyHook);
+        mouseHook = keyHook = IntPtr.Zero;
+    }
+    IntPtr OnMouseHook(int code, IntPtr w, IntPtr l) {
+        if (code >= 0 && live && !video) {
+            int msg = w.ToInt32();
+            if (msg == 0x20A || msg == 0x20E)          // vertical and horizontal wheel
+                Scrolled();
+            else if (msg == 0x201) {                    // left button down: outside the area it may be a scroll bar
+                var data = (MouseHookData)Marshal.PtrToStructure(l, typeof(MouseHookData));
+                pressOutside = !liveArea.Contains(data.X, data.Y);
+            } else if (msg == 0x202 && pressOutside) {  // ...released: a clicked or dragged scroll bar
+                pressOutside = false;
+                Scrolled();
+            }
+        }
+        return CallNextHookEx(IntPtr.Zero, code, w, l);
+    }
+    IntPtr OnKeyHook(int code, IntPtr w, IntPtr l) {
+        if (code >= 0 && live && !video && (w.ToInt32() == 0x100 || w.ToInt32() == 0x104)) {
+            int vk = Marshal.ReadInt32(l);
+            // Space, Page Up/Down, End, Home and the arrow keys scroll most windows.
+            if (vk >= 0x20 && vk <= 0x28)
+                Scrolled();
+        }
+        return CallNextHookEx(IntPtr.Zero, code, w, l);
+    }
+    void Scrolled() {
+        scrolledAt = Environment.TickCount;
+        if (scrolled)
+            return;
+        scrolled = true;
+        if (status != null)
+            status.Result(L.T("检测到滚动，停下后自动拼接…"), true);
     }
     [StructLayout(LayoutKind.Sequential)]struct CursorInfo {
         public int Size, Flags;
@@ -343,21 +416,28 @@ partial class Picker {
             MessageBox.Show(this, ex.Message, L.T("录制失败"));
         }
     }
+    // After a scroll: wait until the input has paused and the picture holds still (smooth scrolling has
+    // finished), then join one screen. Without a scroll nothing is taken.
     void AutoPage() {
+        if (!scrolled)
+            return;
+        int since = Environment.TickCount - scrolledAt;
+        if (since < 250)
+            return;
         try {
             using (var page = Sample()) {
-                if (!Stitch.Same(candidate, page)) {
-                    if (candidate != null && status != null)
-                        status.Result(L.T("检测到滚动，停下后自动拼接…"), true);
+                // Content that keeps moving (a video in the area) never holds still: join anyway after 3 seconds.
+                if (!Stitch.Same(candidate, page) && since < 3000) {
                     if (candidate != null)
                         candidate.Dispose();
                     candidate = (Bitmap)page.Clone();
-                    candidateHandled = false;
                     return;
                 }
-                if (candidateHandled)
-                    return;
-                candidateHandled = true;
+                scrolled = false;
+                if (candidate != null) {
+                    candidate.Dispose();
+                    candidate = null;
+                }
                 MergePage(page, false);
             }
         } catch (Exception ex) {
@@ -367,6 +447,7 @@ partial class Picker {
         }
     }
     void AppendPage() {
+        scrolled = false;
         try {
             using (var page = Sample())
                 MergePage(page, true);
@@ -457,7 +538,7 @@ partial class Picker {
         }
     }
     void ReleaseMedia() {
-        candidateHandled = false;
+        scrolled = false;
         lastLines = null;
         if (candidate != null) {
             candidate.Dispose();
@@ -482,7 +563,8 @@ partial class Picker {
             if (id == 77)
                 AppendPage();
             else if (id == 78 || id == 79) {
-                if (id == 78 && !video)
+                // F8 also joins the last screen, if the user scrolled after the last join.
+                if (id == 78 && !video && scrolled)
                     AppendPage();
                 if (live)
                     StopLive(id == 78);

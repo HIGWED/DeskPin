@@ -2,6 +2,8 @@
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 // A floating tool window that never takes focus, so typing stays on the pin.
@@ -61,6 +63,11 @@ class Pin : Form {
     ToolStripButton undoButton, redoButton;
     readonly Dictionary<Tool, ToolStripButton> toolButtons = new Dictionary<Tool, ToolStripButton>();
     Tool tool = Tool.Move;
+    // Window layer: 0 always on top (default), 1 like a normal window, 2 behind normal windows, just above the desktop.
+    static readonly string[] LevelNames = { "始终置顶", "普通层级", "置于底层" };
+    int level;
+    bool ordering;
+    readonly ToolStripMenuItem[] levels = new ToolStripMenuItem[3];
 
     bool Editing {
         get {
@@ -116,15 +123,17 @@ class Pin : Form {
             Save();
         });
         menu.Items.Add(new ToolStripSeparator());
-        var top = new ToolStripMenuItem(L.T("置顶")) {
-            Checked = true, CheckOnClick = true
-        };
-        top.CheckedChanged += delegate {
-            TopMost = top.Checked;
-            if (tools != null)
-                tools.TopMost = TopMost;
-        };
-        menu.Items.Add(top);
+        // One submenu replaces the old "置顶" item, so the menu does not get longer.
+        var order = new ToolStripMenuItem(L.T("层级"));
+        for (int i = 0; i < LevelNames.Length; i++) {
+            int n = i;
+            levels[i] = new ToolStripMenuItem(L.T(LevelNames[i]), null, delegate {
+                SetLevel(n, true);
+            }) { Checked = i == level };
+            order.DropDownItems.Add(levels[i]);
+        }
+        levels[0].ShortcutKeyDisplayString = "Ctrl+T";
+        menu.Items.Add(order);
         var fade = new ToolStripMenuItem(L.T("不透明度"));
         foreach (int pct in new[] { 100, 80, 60, 40 }) {
             int n = pct;
@@ -323,7 +332,7 @@ class Pin : Form {
         if (Editing)
             return;
         Glyphs.Use(PointToScreen(Middle()));
-        tools = new ToolWindow { TopMost = TopMost, Font = Font };
+        tools = new ToolWindow { TopMost = level == 0, Font = Font };
         var bar = Bars.Strip(Font, true);
         var palette = Bars.Strip(Font, true);
         foreach (var t in editTools) {
@@ -379,6 +388,7 @@ class Pin : Form {
         tools.Show(this);
         Arrange(bar, palette);
         Activate();
+        StackTools();
         Invalidate();
     }
     // Stack the two rows and size the window from their real sizes, which can change after the window is shown.
@@ -449,6 +459,110 @@ class Pin : Form {
         Cursor = Cursors.SizeAll;
         Invalidate();
     }
+    // ---- Layer ----
+    [DllImport("user32")]
+    static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32")]
+    static extern IntPtr GetWindow(IntPtr h, uint cmd);
+    [DllImport("user32")]
+    static extern int GetWindowLong(IntPtr h, int index);
+    static readonly IntPtr HWND_TOP = IntPtr.Zero, HWND_BOTTOM = (IntPtr)1, HWND_TOPMOST = (IntPtr)(-1);
+    const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10, GW_HWNDFIRST = 0, GW_HWNDNEXT = 2, GW_HWNDPREV = 3;
+    static bool IsTopMost(IntPtr h) {
+        return (GetWindowLong(h, -20) & 0x8) != 0;
+    }
+    // Our own z-order changes pass through WndProc untouched.
+    void Order(IntPtr after) {
+        ordering = true;
+        try {
+            SetWindowPos(Handle, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        } finally {
+            ordering = false;
+        }
+    }
+    void SetLevel(int n, bool announce) {
+        level = n;
+        for (int i = 0; i < levels.Length; i++)
+            levels[i].Checked = i == n;
+        ordering = true;
+        try {
+            TopMost = n == 0;
+        } finally {
+            ordering = false;
+        }
+        if (n == 1) {
+            Order(HWND_TOP);
+            Activate();
+        } else if (n == 2)
+            Order(HWND_BOTTOM);
+        StackTools();
+        if (announce)
+            Note(n == 0 ? "已设为始终置顶" : n == 1 ? "已设为普通层级" : "已置于底层");
+    }
+    // Ctrl+Up: in front of everything in its layer. A pin behind other windows comes back as a normal window.
+    void ToFront() {
+        if (level == 2)
+            SetLevel(1, false);
+        else {
+            Order(level == 0 ? HWND_TOPMOST : HWND_TOP);
+            Activate();
+            StackTools();
+        }
+        Note("已提到最前");
+    }
+    // Ctrl+Down: behind the other pins of the same layer, without leaving the layer.
+    void ToBack() {
+        var same = Stack().Where(p => p.level == level).ToList();
+        if (same.Count == 0 || same[same.Count - 1] == this) {
+            Note(same.Count < 2 ? "这一层没有其他贴图" : "已经在其他贴图后面");
+            return;
+        }
+        Order(same[same.Count - 1].Handle);
+        StackTools();
+        Note("已放到其他贴图后面");
+    }
+    // Open pins from front to back.
+    List<Pin> Stack() {
+        var pins = new Dictionary<IntPtr, Pin>();
+        foreach (var p in Open)
+            if (p.IsHandleCreated && p.Visible)
+                pins[p.Handle] = p;
+        var list = new List<Pin>();
+        Pin hit;
+        for (IntPtr h = GetWindow(Handle, GW_HWNDFIRST); h != IntPtr.Zero; h = GetWindow(h, GW_HWNDNEXT))
+            if (pins.TryGetValue(h, out hit))
+                list.Add(hit);
+        return list;
+    }
+    // The edit toolbar sits right above the pin in z-order, so it is never left floating over a covered pin.
+    void StackTools() {
+        if (tools == null || !IsHandleCreated || !tools.IsHandleCreated)
+            return;
+        bool top = level == 0;
+        if (tools.TopMost != top)
+            tools.TopMost = top;
+        IntPtr above = GetWindow(Handle, GW_HWNDPREV);
+        if (above == tools.Handle)
+            return;
+        if (above != IntPtr.Zero && !top && IsTopMost(above))
+            above = HWND_TOP;
+        SetWindowPos(tools.Handle, above, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+    void Note(string zh) {
+        Toast.Pop(L.T(zh), Location, Toast.Busy, 1200, Bounds);
+    }
+    protected override void WndProc(ref Message m) {
+        // WM_WINDOWPOSCHANGING: a pin behind other windows can still be clicked, dragged and edited,
+        // but Windows may not lift it when it is clicked or activated.
+        int flagsAt = IntPtr.Size * 2 + 16;
+        if (m.Msg == 0x46 && level == 2 && !ordering)
+            Marshal.WriteInt32(m.LParam, flagsAt, Marshal.ReadInt32(m.LParam, flagsAt) | (int)SWP_NOZORDER);
+        base.WndProc(ref m);
+        // WM_WINDOWPOSCHANGED with a z-order change: bring the toolbar along.
+        if (m.Msg == 0x47 && tools != null && !ordering && (Marshal.ReadInt32(m.LParam, flagsAt) & (int)SWP_NOZORDER) == 0)
+            StackTools();
+    }
+
     void Copy() {
         ann.CommitText();
         using (var b = Flat())
@@ -622,6 +736,15 @@ class Pin : Form {
             return true;
         case Keys.Delete:
         case Keys.Back:
+            return true;
+        case Keys.Control | Keys.Up:
+            ToFront();
+            return true;
+        case Keys.Control | Keys.Down:
+            ToBack();
+            return true;
+        case Keys.Control | Keys.T:
+            SetLevel(level == 0 ? 1 : 0, true);
             return true;
         case Keys.Control | Keys.C:
             Copy();
